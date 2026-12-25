@@ -3,6 +3,7 @@ package com.dokumenku.app
 import android.graphics.Bitmap
 import android.graphics.Color as AColor
 import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -81,7 +82,10 @@ fun App() {
         load(b)
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) run { openNew(withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }) }
+        if (uri != null) run { addRecent(ctx, uri); openNew(withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }) }
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) run { openNew(withContext(Dispatchers.IO) { imagesToPdf(ctx, uris) }) }
     }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val data = pending
@@ -151,21 +155,16 @@ fun App() {
             }
         }
     } else {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("DokumenKu", style = MaterialTheme.typography.headlineLarge)
-            if (file != null || draft.exists()) {
-                FilledTonalButton(onClick = {
-                    if (file != null) tab = 1 else run { openNew(withContext(Dispatchers.IO) { draft.readBytes() }) }
-                }, modifier = Modifier.fillMaxWidth()) { Text("Lanjutkan dokumen terakhir") }
-            }
-            ElevatedCard(onClick = { open.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                Text("📂 Buka DOCX, XLSX, atau PDF", Modifier.padding(24.dp))
-            }
-            OutlinedCard(onClick = { openNew(writeDocx(listOf(""))) }, modifier = Modifier.fillMaxWidth()) {
-                Text("📄 Dokumen Word baru", Modifier.padding(24.dp))
-            }
-            OutlinedCard(onClick = { openNew(writeXlsx(listOf(""))) }, modifier = Modifier.fillMaxWidth()) {
-                Text("📊 Spreadsheet baru", Modifier.padding(24.dp))
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            val resume: (() -> Unit)? = if (file != null) ({ tab = 1 }) else if (draft.exists()) ({
+                run { openNew(withContext(Dispatchers.IO) { draft.readBytes() }) }
+            }) else null
+            Home(resume, { open.launch(arrayOf("*/*")) }, { uri ->
+                run {
+                    openNew(withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(Uri.parse(uri))!!.use { it.readBytes() } })
+                }
+            }, { photos.launch(arrayOf("image/*")) }) { kind, lines ->
+                openNew(if (kind == "docx") writeDocx(lines) else writeXlsx(lines))
             }
         }
     }

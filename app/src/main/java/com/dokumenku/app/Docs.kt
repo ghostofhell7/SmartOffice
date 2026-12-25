@@ -220,7 +220,8 @@ fun writeXlsx(lines: List<String>): ByteArray {
     val rows = lines.mapIndexed { r, l ->
         "<row r=\"${r + 1}\">" + l.split(Regex("\t| {2,}")).mapIndexed { c, v ->
             val ref = "${colName(c + 1)}${r + 1}"
-            if (v.toDoubleOrNull()?.isFinite() == true) "<c r=\"$ref\"><v>$v</v></c>"
+            if (v.startsWith("=SUM(")) "<c r=\"$ref\"><f>${esc(v.drop(1))}</f></c>"
+            else if (v.toDoubleOrNull()?.isFinite() == true) "<c r=\"$ref\"><v>$v</v></c>"
             else "<c r=\"$ref\" t=\"inlineStr\"><is><t>${esc(v)}</t></is></c>"
         }.joinToString("") + "</row>"
     }.joinToString("")

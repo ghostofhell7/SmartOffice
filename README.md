@@ -1,4 +1,4 @@
-# DokumenKu (MVP)
+# Smart Office by Andrian
 
 ## Arsitektur
 - Kotlin + Jetpack Compose + Material 3: UI ringkas, dynamic color, mode gelap otomatis.

@@ -192,6 +192,9 @@ fun ColumnScope.PdfOrganizer(bytes: ByteArray, tools: Boolean, history: @Composa
     val ctx = LocalContext.current
     var reading by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<Int>()) }
+    var signing by remember { mutableStateOf(false) }
+    var marking by remember { mutableStateOf(false) }
+    var mark by remember { mutableStateOf("RAHASIA") }
     val pdf = remember {
         runCatching {
             val f = File.createTempFile("thumb", ".pdf", ctx.cacheDir).apply { writeBytes(bytes) }
@@ -226,8 +229,20 @@ fun ColumnScope.PdfOrganizer(bytes: ByteArray, tools: Boolean, history: @Composa
             if (step < 0) d.pages.insertBefore(page, target) else d.pages.insertAfter(page, target)
         })
     }
+    if (signing) SignDialog({ signing = false }) { bitmap ->
+        signing = false
+        safe { update(change(bytes) { stamp(it, selected, bitmap) }) }
+    }
+    if (marking) AlertDialog(onDismissRequest = { marking = false }, title = { Text("Watermark") },
+        text = { OutlinedTextField(mark, { mark = it.take(30) }, singleLine = true) },
+        confirmButton = { TextButton(onClick = {
+            marking = false
+            safe { update(change(bytes) { watermark(it, selected, mark) }) }
+        }) { Text("Terapkan") } })
     if (tools) Tools {
         history()
+        Btn("✍ Tanda tangan", enabled = selected.isNotEmpty()) { signing = true }
+        Btn("Watermark", enabled = selected.isNotEmpty()) { marking = true }
         Btn(if (reading) "Halaman" else "Baca") { reading = !reading }
         Btn("Pilih semua") { selected = (0 until pdf.pageCount).toSet() }
         Btn("Sisipkan PDF") { merge.launch(arrayOf("application/pdf")) }
