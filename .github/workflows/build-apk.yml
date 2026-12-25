@@ -1,0 +1,66 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ekstrak ZIP (jika ada)
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then echo "Tidak ada ZIP, lanjut build"; exit 0; fi
+          if [ ${#zips[@]} -gt 1 ]; then echo "::error::Sisakan satu file ZIP saja di root repo"; exit 1; fi
+          unzip -q "${zips[0]}" -d "$RUNNER_TEMP/src"
+          settings=$(find "$RUNNER_TEMP/src" -name settings.gradle.kts -not -path '*/__MACOSX/*' | head -n 1)
+          if [ -z "$settings" ]; then echo "::error::settings.gradle.kts tidak ada di dalam ZIP"; exit 1; fi
+          root=$(dirname "$settings")
+          # workflow tidak boleh diubah oleh token Actions
+          rm -rf "$root/.github" "$root/.git" app
+          cp -a "$root/." .
+          rm -- "${zips[0]}"
+
+      - name: Simpan hasil ekstrak ke repo
+        if: github.ref_type == 'branch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || { git commit -m "Ekstrak proyek dari ZIP" && git push; }
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Siapkan keystore (jika ada)
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - run: gradle assembleDebug assembleRelease bundleRelease --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DokumenKu
+          path: |
+            app/build/outputs/apk/**/*.apk
+            app/build/outputs/bundle/**/*.aab
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            app/build/outputs/apk/**/*.apk
+            app/build/outputs/bundle/**/*.aab
