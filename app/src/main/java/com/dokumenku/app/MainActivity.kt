@@ -1,13 +1,14 @@
 package com.dokumenku.app
 
 import android.graphics.Bitmap
-import android.graphics.Color
+import android.graphics.Color as AColor
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,7 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -39,7 +42,7 @@ class MainActivity : ComponentActivity() {
             val colors = if (Build.VERSION.SDK_INT >= 31) {
                 if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
             } else if (dark) darkColorScheme() else lightColorScheme()
-            MaterialTheme(colors) { App() }
+            MaterialTheme(colors) { Surface(Modifier.fillMaxSize()) { App() } }
         }
     }
 }
@@ -102,7 +105,7 @@ fun App() {
         } catch (e: java.io.IOException) { toast("Autosave gagal: ${e.message}") }
     }
     fun restore(b: ByteArray) {
-        if (type == "docx") docx = Docx(b) else xlsx = Xlsx(b)
+        if (type == "docx") docx = Docx(b) else if (type == "xlsx") xlsx = Xlsx(b)
         file = b
         revision++
     }
@@ -116,128 +119,55 @@ fun App() {
         create.launch("dokumen.$to")
     }
 
-    Scaffold(bottomBar = {
-        NavigationBar {
-            listOf("🏠" to "Beranda", "📝" to "Editor", "🔄" to "Konversi").forEachIndexed { i, (icon, label) ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(icon) }, label = { Text(label) })
+    BackHandler(enabled = tab == 1) { tab = 0 }
+    if (tab == 1 && file != null) {
+        val accent = when (type) { "docx" -> Color(0xFF2B579A); "xlsx" -> Color(0xFF2E7D4F); else -> Color(0xFF3A3A3C) }
+        var menu by remember { mutableStateOf("Beranda") }
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().background(accent).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Btn("←", color = Color.White) { tab = 0 }
+                Text("Dokumen.$type", Modifier.weight(1f), color = Color.White)
+                Btn("Simpan", color = Color.White) { export(type) }
             }
-        }
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            when {
-                tab == 0 -> {
-                    Text("DokumenKu", style = MaterialTheme.typography.headlineLarge)
-                    if (file != null || draft.exists()) {
-                        FilledTonalButton(onClick = {
-                            if (file != null) tab = 1 else run { openNew(withContext(Dispatchers.IO) { draft.readBytes() }) }
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Lanjutkan dokumen terakhir") }
-                    }
-                    ElevatedCard(onClick = { open.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("📂 Buka DOCX, XLSX, atau PDF", Modifier.padding(24.dp))
-                    }
-                    OutlinedCard(onClick = { openNew(writeDocx(listOf("Judul", ""))) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("📄 Dokumen Word baru", Modifier.padding(24.dp))
-                    }
-                    OutlinedCard(onClick = { openNew(writeXlsx(listOf("Item\tJumlah"))) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("📊 Spreadsheet baru", Modifier.padding(24.dp))
-                    }
-                }
-                file == null -> Text("Belum ada dokumen. Buka atau buat dari Beranda.")
-                tab == 2 -> {
-                    Text("Ekspor sebagai", style = MaterialTheme.typography.titleLarge)
-                    listOf("docx", "xlsx", "pdf").forEach { t ->
-                        Button(onClick = { export(t) }, modifier = Modifier.fillMaxWidth()) { Text(t.uppercase()) }
-                    }
-                    Text("Konversi antar-format hanya membawa teks. Gaya, gambar, dan tata letak tidak ikut.")
-                }
-                else -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { export(type) }) { Text("Simpan") }
-                        if (type != "pdf") {
-                            OutlinedButton(onClick = { restore(history.undo(current())) }, enabled = history.canUndo) { Text("Undo") }
-                            OutlinedButton(onClick = { restore(history.redo(current())) }, enabled = history.canRedo) { Text("Redo") }
-                        }
-                    }
-                    key(file) {
-                        docx?.let { DocxEditor(it, list, ::record) { revision++ } }
-                        xlsx?.let { XlsxEditor(it, sheet, { n -> sheet = n }, ::record) { revision++ } }
-                        if (type == "pdf") PdfViewer(file!!)
-                    }
+            Row(Modifier.fillMaxWidth().background(accent)) {
+                listOf("File", "Beranda").forEach { m ->
+                    Btn(m, color = if (menu == m) accent else Color.White,
+                        modifier = if (menu == m) Modifier.background(MaterialTheme.colorScheme.surface) else Modifier) { menu = m }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun DocxEditor(d: Docx, list: LazyListState, record: (String?) -> Unit, changed: () -> Unit) {
-    var version by remember { mutableIntStateOf(0) }
-    var sel by remember { mutableIntStateOf(0) }
-    var find by remember { mutableStateOf("") }
-    var replace by remember { mutableStateOf("") }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("B" to "b", "I" to "i", "U" to "u", "S" to "strike").forEach { (label, tag) ->
-            FilledTonalButton(onClick = { record(null); d.toggle(sel, tag); changed() }) { Text(label) }
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(find, { find = it }, Modifier.weight(1f), label = { Text("Cari") }, singleLine = true)
-        OutlinedTextField(replace, { replace = it }, Modifier.weight(1f), label = { Text("Ganti") }, singleLine = true)
-        TextButton(onClick = {
-            if (find.isNotEmpty() && d.paragraphs.indices.any { find in d.text(it) }) {
-                record(null)
-                d.paragraphs.indices.forEach { i ->
-                if (find in d.text(i)) d.setText(i, d.text(i).replace(find, replace))
+            val history2: @Composable () -> Unit = {
+                Btn("↶", enabled = history.canUndo) { restore(history.undo(current())) }
+                Btn("↷", enabled = history.canRedo) { restore(history.redo(current())) }
             }
-                version++
-                changed()
+            if (menu == "File") Tools {
+                listOf("docx", "xlsx", "pdf").forEach { t -> Btn("Ekspor ${t.uppercase()}") { export(t) } }
+                Text("Antar-format hanya teks", Modifier.padding(8.dp))
             }
-        }) { Text("OK") }
-    }
-    LazyColumn(state = list) {
-        items(d.paragraphs.size) { i ->
-            var text by remember(version) { mutableStateOf(d.text(i)) }
-            OutlinedTextField(text, {
-                if (it != text) { record("p$i"); d.setText(i, it); changed() }
-                text = it; sel = i
-            }, Modifier.fillMaxWidth(),
-                label = { Text(if (sel == i) "Paragraf ${i + 1} (dipilih)" else "Paragraf ${i + 1}") })
-            TextButton(onClick = { sel = i }) { Text("Pilih untuk diformat") }
+            key(file) {
+                val tools = menu == "Beranda"
+                docx?.let { DocxEditor(it, list, tools, history2, ::record) { revision++ } }
+                xlsx?.let { XlsxEditor(it, sheet, { n -> sheet = n }, tools, history2, ::record) { revision++ } }
+                if (type == "pdf") PdfOrganizer(file!!, tools, history2) { new -> record(null); restore(new) }
+            }
         }
-    }
-}
-
-@Composable
-fun XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, record: (String?) -> Unit, changed: () -> Unit) {
-    var version by remember { mutableIntStateOf(0) }
-    var editing by remember { mutableStateOf<String?>(null) }
-    val cells = remember(sheet, version) { x.cells(sheet) }
-    val rows = (cells.keys.maxOfOrNull { rowIndex(it) } ?: 0) + 5
-    val cols = (cells.keys.maxOfOrNull { colIndex(it) } ?: 0) + 2
-    val side = rememberScrollState()
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        x.sheets.indices.forEach { i -> FilterChip(sheet == i, { onSheet(i) }, { Text("Sheet ${i + 1}") }) }
-    }
-    @Composable
-    fun line(r: Int) = Row(Modifier.horizontalScroll(side)) {
-        for (c in 0..cols) {
-            val ref = "${colName(c)}$r"
-            val label = if (r == 0) colName(c) else if (c == 0) "$r" else evaluate(cells[ref] ?: "", cells)
-            Text(label, Modifier.width(if (c == 0) 40.dp else 100.dp).height(40.dp)
-                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                .clickable(enabled = r > 0 && c > 0) { editing = ref }.padding(8.dp),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+    } else {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("DokumenKu", style = MaterialTheme.typography.headlineLarge)
+            if (file != null || draft.exists()) {
+                FilledTonalButton(onClick = {
+                    if (file != null) tab = 1 else run { openNew(withContext(Dispatchers.IO) { draft.readBytes() }) }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Lanjutkan dokumen terakhir") }
+            }
+            ElevatedCard(onClick = { open.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                Text("📂 Buka DOCX, XLSX, atau PDF", Modifier.padding(24.dp))
+            }
+            OutlinedCard(onClick = { openNew(writeDocx(listOf(""))) }, modifier = Modifier.fillMaxWidth()) {
+                Text("📄 Dokumen Word baru", Modifier.padding(24.dp))
+            }
+            OutlinedCard(onClick = { openNew(writeXlsx(listOf(""))) }, modifier = Modifier.fillMaxWidth()) {
+                Text("📊 Spreadsheet baru", Modifier.padding(24.dp))
+            }
         }
-    }
-    line(0)
-    LazyColumn { items(rows) { line(it + 1) } }
-    editing?.let { ref ->
-        var value by remember(ref) { mutableStateOf(cells[ref] ?: "") }
-        AlertDialog(onDismissRequest = { editing = null },
-            title = { Text(ref) },
-            text = { OutlinedTextField(value, { value = it }) },
-            confirmButton = { TextButton(onClick = { if (value != (cells[ref] ?: "")) { record(null); x.set(sheet, ref, value); changed() }
-                version++; editing = null }) { Text("Simpan sel") } })
     }
 }
 
@@ -247,8 +177,8 @@ fun PdfViewer(bytes: ByteArray) {
     var zoom by remember { mutableFloatStateOf(1f) }
     val pdf = remember(bytes) {
         runCatching {
-            val f = File(ctx.cacheDir, "view.pdf").apply { writeBytes(bytes) }
-            PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY))
+            val f = File.createTempFile("view", ".pdf", ctx.cacheDir).apply { writeBytes(bytes) }
+            PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).also { f.delete() }
         }.getOrNull()
     }
     DisposableEffect(pdf) { onDispose { pdf?.close() } }
@@ -264,7 +194,7 @@ fun PdfViewer(bytes: ByteArray) {
                 val image = remember(i) {
                     pdf.openPage(i).use { p ->
                         Bitmap.createBitmap(1200, 1200 * p.height / p.width, Bitmap.Config.ARGB_8888).also {
-                            it.eraseColor(Color.WHITE)
+                            it.eraseColor(AColor.WHITE)
                             p.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         }.asImageBitmap()
                     }

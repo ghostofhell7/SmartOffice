@@ -51,18 +51,46 @@ fun Element.child(n: String) = all(W, n).firstOrNull { it.parentNode == this }
 class Docx(bytes: ByteArray) {
     private val files = unzip(bytes)
     private val doc = xml(files.getValue("word/document.xml"))
-    val paragraphs = doc.documentElement.all(W, "p")
+    var paragraphs = doc.documentElement.all(W, "p")
+        private set
+    fun has(i: Int, tag: String) = paragraphs[i].all(W, "r").any { it.child("rPr")?.child(tag) != null }
+    fun alignment(i: Int) = paragraphs[i].child("pPr")?.child("jc")?.getAttributeNS(W, "val") ?: "left"
+    fun align(i: Int, value: String) {
+        val p = paragraphs[i]
+        val pr = p.child("pPr") ?: p.add(W, "pPr", p.firstChild)
+        pr.child("jc")?.let { pr.removeChild(it) }
+        val after = listOf("textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange")
+        var next = pr.firstChild
+        while (next != null && next.localName !in after) next = next.nextSibling
+        pr.add(W, "jc", next).setAttributeNS(W, "w:val", value)
+    }
+    fun insertAfter(i: Int, value: String) {
+        val p = paragraphs[i]
+        val n = doc.createElementNS(W, "w:p")
+        p.parentNode.insertBefore(n, p.nextSibling)
+        p.child("pPr")?.let { old ->
+            val copy = old.cloneNode(true) as Element
+            copy.child("sectPr")?.let { copy.removeChild(it) }
+            n.appendChild(copy)
+        }
+        val run = n.add(W, "r")
+        p.all(W, "r").lastOrNull()?.child("rPr")?.let { run.appendChild(it.cloneNode(true)) }
+        val t = run.add(W, "t")
+        t.textContent = value
+        t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
+        paragraphs = doc.documentElement.all(W, "p")
+    }
 
     fun text(i: Int) = paragraphs[i].all(W, "t").joinToString("") { it.textContent }
     fun setText(i: Int, value: String) {
         val p = paragraphs[i]
-        val t = p.all(W, "t").ifEmpty { listOf(p.add(W, "r").add(W, "t")) }
+        val t = p.all(W, "t").ifEmpty { listOf((p.all(W, "r").firstOrNull() ?: p.add(W, "r")).add(W, "t")) }
         t.forEachIndexed { n, e -> e.textContent = if (n == 0) value else "" }
         t[0].setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
     }
     /** tag: b, i, strike, u */
     fun toggle(i: Int, tag: String) {
-        val runs = paragraphs[i].all(W, "r")
+        val runs = paragraphs[i].all(W, "r").ifEmpty { listOf(paragraphs[i].add(W, "r")) }
         val on = runs.any { it.child("rPr")?.child(tag) != null }
         runs.forEach { r ->
             val pr = r.child("rPr") ?: r.add(W, "rPr", r.firstChild)
@@ -76,7 +104,8 @@ class Docx(bytes: ByteArray) {
                 var next = pr.firstChild
                 while (next != null && order.indexOf(next.localName) <= order.indexOf(tag)) next = next.nextSibling
                 val e = pr.add(W, tag, next)
-                if (tag == "u") e.setAttributeNS(W, "w:val", "single")
+                val value = mapOf("u" to "single", "highlight" to "yellow", "color" to "C00000")[tag]
+                if (value != null) e.setAttributeNS(W, "w:val", value)
             }
         }
     }
