@@ -153,7 +153,7 @@ fun App() {
             key(file) {
                 val tools = menu == "Beranda"
                 docx?.let { DocxEditor(it, list, tools, history2, ::record) { revision++ } }
-                xlsx?.let { XlsxEditor(it, sheet, { n -> sheet = n }, tools, history2, ::record) { revision++ } }
+                xlsx?.let { XlsxEditor(it, sheet, { n -> sheet = n }, tools, history2, ::record, { revision++ }) { new -> record(null); restore(new) } }
                 if (type == "pdf") PdfOrganizer(file!!, tools, history2) { new -> record(null); restore(new) }
             }
         }

@@ -119,6 +119,18 @@ fun ColumnScope.DocxEditor(d: Docx, list: LazyListState, tools: Boolean, history
             Btn("⇤") { edit { d.indent(sel, -1) } }
             Btn("⇥") { edit { d.indent(sel, 1) } }
         }
+        if (d.paragraphs.isNotEmpty()) {
+            Pick("x²", listOf("Superskrip" to "superscript", "Subskrip" to "subscript", "Normal" to "")) { v ->
+                edit { d.runProp(sel, "vertAlign", if (v.isEmpty()) null else mapOf("val" to v)) }
+            }
+            Pick("Spasi", listOf("1.0", "1.15", "1.5", "2.0").map { it to it }) { v -> edit { d.lineSpacing(sel, v.toFloat()) } }
+            Btn("Halaman baru") { edit { d.insertXml(sel, "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>") } }
+            Btn("Gandakan") { edit { d.duplicate(sel) } }
+            Btn("Hapus ¶") {
+                try { edit { d.delete(sel); sel = minOf(sel, d.paragraphs.size - 1) } }
+                catch (e: IllegalArgumentException) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() }
+            }
+        }
         Btn("▦ Tabel", enabled = d.paragraphs.isNotEmpty()) { edit { d.insertTable(sel) } }
         Btn("🖼 Gambar", enabled = d.paragraphs.isNotEmpty()) { picture.launch(arrayOf("image/*")) }
         Btn("🔍", on = finding) { finding = !finding }
@@ -132,7 +144,7 @@ fun ColumnScope.DocxEditor(d: Docx, list: LazyListState, tools: Boolean, history
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().background(Color(0xFFE9E8E6)).padding(horizontal = 12.dp), state = list) {
         item { Spacer(Modifier.height(12.dp).fillMaxWidth()) }
-        items(d.paragraphs.size) { i ->
+        items(version.let { d.paragraphs.size }) { i ->
             var text by remember(version) { mutableStateOf(d.text(i)) }
             val requester = remember { FocusRequester() }
             val style = remember(version) {
@@ -184,7 +196,7 @@ fun ColumnScope.DocxEditor(d: Docx, list: LazyListState, tools: Boolean, history
 
 @Composable
 fun ColumnScope.XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, tools: Boolean, history: @Composable () -> Unit,
-                           record: (String?) -> Unit, changed: () -> Unit) {
+                           record: (String?) -> Unit, changed: () -> Unit, replace: (ByteArray) -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     var selected by remember(sheet) { mutableStateOf("A1") }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -198,6 +210,7 @@ fun ColumnScope.XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, tools: B
     fun put(v: String) {
         if (v != (cells[selected] ?: "")) { record(null); x.set(sheet, selected, v); version++; changed() }
     }
+    val widths = remember(sheet, version) { x.widths(sheet) }
     var frozen by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     fun modify(action: () -> Unit) {
@@ -214,6 +227,13 @@ fun ColumnScope.XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, tools: B
         Pick("Rata", listOf("Kiri" to "left", "Tengah" to "center", "Kanan" to "right")) { v -> modify { x.style(sheet, selected, "align", v) } }
         Pick("Format", listOf("Umum" to "0", "Rupiah" to "170", "Ribuan" to "4", "Persen" to "10")) { v -> modify { x.style(sheet, selected, "format", v) } }
         Pick("fx Rumus", listOf("SUM", "AVERAGE", "MIN", "MAX", "COUNT", "IF", "ROUND").map { it to it }) { v -> value = "=$v(" }
+        Btn("▣ Border") { modify { x.style(sheet, selected, "border") } }
+        Btn("↔ Lebar +") { modify { x.widen(sheet, colIndex(selected), 4) } }
+        Btn("↔ Lebar −") { modify { x.widen(sheet, colIndex(selected), -4) } }
+        Btn("+ Sheet") {
+            try { replace(x.addSheet()) }
+            catch (e: Exception) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() }
+        }
         Btn("+ Baris") { modify { x.shiftRows(sheet, rowIndex(selected), 1) } }
         Btn("− Baris") { modify { x.shiftRows(sheet, rowIndex(selected), -1) } }
         Btn("Urut A→Z") { modify { x.sortRows(sheet, colIndex(selected), true) } }
@@ -243,9 +263,10 @@ fun ColumnScope.XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, tools: B
                 else if (c == 0) r == rowIndex(selected) else ref == selected
             val look = looks[ref] ?: Look()
             Text(if (r == 0) colName(c) else if (c == 0) "$r" else display(evaluate(cells[ref] ?: "", cells), look.format),
-                Modifier.width(((if (c == 0) 40 else 88) * zoom).dp).height((32 * zoom).dp)
+                Modifier.width(((if (c == 0) 40f else (widths[c]?.times(7f) ?: 88f)) * zoom).dp).height((32 * zoom).dp)
                     .background(if (!header) hex(look.fill) ?: Color.White else if (active) Color(0xFFBDBDBD) else Color(0xFFF1F1F1))
-                    .border(if (active && !header) 2.dp else 0.5.dp, if (active && !header) green else Color(0xFFD0D0D0))
+                    .border(if (active && !header) 2.dp else if (look.border) 1.dp else 0.5.dp,
+                        if (active && !header) green else if (look.border) Color.Black else Color(0xFFD0D0D0))
                     .clickable(enabled = !header) { selected = ref }.padding(4.dp),
                 color = hex(look.color) ?: Color.Black, fontSize = (13 * zoom).sp,
                 fontWeight = if (look.bold) FontWeight.Bold else null, fontStyle = if (look.italic) FontStyle.Italic else null,

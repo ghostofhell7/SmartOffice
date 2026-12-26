@@ -83,7 +83,7 @@ private fun register(rels: String, type: String, target: String, part: String, c
 
 // ---------- Excel ----------
 data class Look(val bold: Boolean = false, val italic: Boolean = false, val color: String? = null,
-                val fill: String? = null, val align: String? = null, val format: Int = 0)
+                val fill: String? = null, val align: String? = null, val format: Int = 0, val border: Boolean = false)
 
 private fun Xlsx.styleSheet(): org.w3c.dom.Document = styles ?: run {
     val path = "xl/styles.xml"
@@ -112,7 +112,8 @@ fun Xlsx.looks(s: Int): Map<String, Look> {
         val fill = xf?.getAttribute("fillId")?.toIntOrNull()?.let { fills.getOrNull(it) }
         c.getAttribute("r") to Look(font?.kid("b") != null, font?.kid("i") != null, rgb(font?.kid("color")),
             rgb(fill?.kid("patternFill")?.kid("fgColor")), xf?.kid("alignment")?.getAttribute("horizontal"),
-            xf?.getAttribute("numFmtId")?.toIntOrNull() ?: 0)
+            xf?.getAttribute("numFmtId")?.toIntOrNull() ?: 0,
+            (xf?.getAttribute("borderId")?.toIntOrNull() ?: 0) > 0)
     }
 }
 
@@ -145,6 +146,13 @@ fun Xlsx.style(s: Int, ref: String, kind: String, value: String = "") {
             pattern.add(S, "fgColor").setAttribute("rgb", "FF$value")
             xf.setAttribute("fillId", "${append(root.kid("fills")!!, fill)}")
             xf.setAttribute("applyFill", "1")
+        }
+        "border" -> {
+            val borders = root.kid("borders")!!
+            val border = borders.add(S, "border")
+            listOf("left", "right", "top", "bottom").forEach { border.add(S, it).setAttribute("style", "thin") }
+            xf.setAttribute("borderId", "${append(borders, border)}")
+            xf.setAttribute("applyBorder", "1")
         }
         "align" -> {
             val a = xf.kid("alignment") ?: xf.add(S, "alignment", xf.firstChild)

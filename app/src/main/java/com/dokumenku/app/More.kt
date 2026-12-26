@@ -8,7 +8,7 @@ import org.w3c.dom.Element
 import java.io.ByteArrayOutputStream
 
 // ---------- Word: tabel dan gambar ----------
-private fun Docx.insertXml(after: Int, body: String) {
+fun Docx.insertXml(after: Int, body: String) {
     val ns = "xmlns:w=\"$W\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" " +
         "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" " +
         "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" " +
