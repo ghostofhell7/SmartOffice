@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color as UiColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,7 +40,7 @@ fun addRecent(ctx: Context, uri: Uri) {
         .putString("recents", all.take(20).joinToString("\n") { "${it.first}\t${it.second.replace('\n', ' ')}" }).apply()
 }
 
-private fun decode(ctx: Context, uri: Uri): Bitmap =
+fun decode(ctx: Context, uri: Uri): Bitmap =
     if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
         d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         d.setTargetSampleSize(maxOf(1, maxOf(info.size.width, info.size.height) / 1600))
@@ -68,10 +69,10 @@ private val templates = listOf(
 )
 
 @Composable
-fun Place(icon: String, title: String, subtitle: String? = null, onClick: () -> Unit) {
+fun Place(icon: ImageVector, title: String, subtitle: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(icon, Modifier.width(56.dp), fontSize = 24.sp)
+        Icon(icon, null, Modifier.padding(end = 24.dp).size(32.dp), tint = if (icon == Ic.cloud || icon == Ic.edit) Accent else MaterialTheme.colorScheme.onSurfaceVariant)
         Column {
             Text(title, fontSize = 17.sp)
             if (subtitle != null) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
@@ -95,7 +96,7 @@ fun ColumnScope.Home(resume: (() -> Unit)?, pick: () -> Unit, openUri: (String) 
                 Text("Smart Office by Andrian", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
-                TextButton(onClick = { menu = true }) { Text("+", fontSize = 30.sp, color = Accent) }
+                TextButton(onClick = { menu = true }) { Icon(Ic.plus, "Baru", Modifier.size(30.dp), tint = Accent) }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     (listOf(Triple("Word kosong", "docx", listOf("")), Triple("Excel kosong", "xlsx", listOf(""))) + templates).forEach { t ->
                         DropdownMenuItem(text = { Text(t.first) }, onClick = { menu = false; create(t.second, t.third) })
@@ -107,23 +108,24 @@ fun ColumnScope.Home(resume: (() -> Unit)?, pick: () -> Unit, openUri: (String) 
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
         when (page) {
             0 -> {
-                if (resume != null) Place("📝", "Lanjutkan draf", "Autosave terakhir", resume)
+                if (resume != null) Place(Ic.edit, "Lanjutkan draf", "Autosave terakhir", resume)
                 val list = recents(ctx)
                 if (list.isEmpty()) Text("Belum ada file. Buka dokumen dari tab Buka.", Modifier.padding(20.dp))
-                list.forEach { (uri, name) -> Place("📄", name) { openUri(uri) } }
+                list.forEach { (uri, name) -> Place(if (name.endsWith(".pdf", true)) Ic.image else Ic.edit, name) { openUri(uri) } }
             }
-            1 -> Place("🖼", "Gambar ke PDF", "Gabungkan foto atau hasil pindaian", images)
+            1 -> Place(Ic.image, "Gambar ke PDF", "Gabungkan foto atau hasil pindaian", images)
             else -> {
                 Text("Lokasi", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Place("🕘", "Terbaru") { page = 0 }
-                Place("📱", "Perangkat ini", "DOCX, XLSX, PDF", pick)
-                Place("☁", "Telusuri", "Google Drive, kartu SD, dan lainnya", pick)
+                Place(Ic.clock, "Terbaru") { page = 0 }
+                Place(Ic.phone, "Perangkat ini", "DOCX, XLSX, PDF", pick)
+                Place(Ic.cloud, "Telusuri", "Google Drive, kartu SD, dan lainnya", pick)
             }
         }
     }
     NavigationBar {
-        listOf("🕘" to "Terbaru", "🧰" to "Alat", "📂" to "Buka").forEachIndexed { i, (icon, label) ->
-            NavigationBarItem(selected = page == i, onClick = { page = i }, icon = { Text(icon) }, label = { Text(label) })
+        listOf(Ic.clock to "Terbaru", Ic.tools to "Alat", Ic.folder to "Buka").forEachIndexed { i, (icon, label) ->
+            NavigationBarItem(selected = page == i, onClick = { page = i }, icon = { Icon(icon, label) }, label = { Text(label) },
+                colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = UiColor.Transparent))
         }
     }
 }

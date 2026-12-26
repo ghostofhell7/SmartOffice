@@ -49,10 +49,11 @@ fun Element.child(n: String) = all(W, n).firstOrNull { it.parentNode == this }
 
 /** Edit DOCX langsung pada XML asli, sehingga gaya, tabel, dan gambar tetap ada. */
 class Docx(bytes: ByteArray) {
-    private val files = unzip(bytes)
-    private val doc = xml(files.getValue("word/document.xml"))
+    val files = unzip(bytes)
+    val doc = xml(files.getValue("word/document.xml"))
     var paragraphs = doc.documentElement.all(W, "p")
         private set
+    fun refresh() { paragraphs = doc.documentElement.all(W, "p") }
     fun has(i: Int, tag: String) = paragraphs[i].all(W, "r").any { it.child("rPr")?.child(tag) != null }
     fun alignment(i: Int) = paragraphs[i].child("pPr")?.child("jc")?.getAttributeNS(W, "val") ?: "left"
     fun align(i: Int, value: String) {
@@ -117,10 +118,11 @@ fun colName(n: Int): String = if (n <= 0) "" else colName((n - 1) / 26) + ('A' +
 fun rowIndex(ref: String) = ref.dropWhile { it.isLetter() }.toInt()
 
 class Xlsx(bytes: ByteArray) {
-    private val files = unzip(bytes)
+    val files = unzip(bytes)
+    var styles: org.w3c.dom.Document? = null
     val sheets = files.keys.filter { it.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) }
         .sortedBy { it.filter(Char::isDigit).toInt() }
-    private val docs = sheets.map { xml(files.getValue(it)) }
+    val docs = sheets.map { xml(files.getValue(it)) }
     private val shared = files["xl/sharedStrings.xml"]?.let { b ->
         xml(b).documentElement.all(S, "si").map { si -> si.all(S, "t").joinToString("") { it.textContent } }
     } ?: emptyList()
@@ -164,17 +166,9 @@ class Xlsx(bytes: ByteArray) {
             for (n in listOf("[Content_Types].xml", "xl/_rels/workbook.xml.rels"))
                 files[n] = String(files.getValue(n)).replace(Regex("<(Override|Relationship)\\b[^>]*calcChain[^>]*/>"), "").toByteArray()
         }
+        styles?.let { files["xl/styles.xml"] = it.bytes() }
         return zip(files)
     }
-}
-
-fun evaluate(v: String, cells: Map<String, String>): String {
-    val m = Regex("=(SUM|AVERAGE|MIN|MAX)\\(([A-Z]+)(\\d+):([A-Z]+)(\\d+)\\)", RegexOption.IGNORE_CASE).matchEntire(v) ?: return v
-    val (fn, c1, r1, c2, r2) = m.destructured
-    val nums = cells.filterKeys { colIndex(it) in colIndex(c1)..colIndex(c2) && rowIndex(it) in r1.toInt()..r2.toInt() }
-        .values.mapNotNull { it.toDoubleOrNull() }
-    if (nums.isEmpty()) return "0"
-    return when (fn.uppercase()) { "SUM" -> nums.sum(); "AVERAGE" -> nums.average(); "MIN" -> nums.min(); else -> nums.max() }.toString()
 }
 
 // ---------- Konversi: semua format -> baris teks (sel dipisah TAB) ----------

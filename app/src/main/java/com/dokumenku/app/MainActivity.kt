@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -37,12 +38,14 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         PDFBoxResourceLoader.init(applicationContext)
         setContent {
             val dark = isSystemInDarkTheme()
-            val colors = if (Build.VERSION.SDK_INT >= 31) {
-                if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            } else if (dark) darkColorScheme() else lightColorScheme()
+            val colors = if (dark) darkColorScheme(primary = Accent, background = Color.Black, surface = Color.Black,
+                surfaceContainer = Color(0xFF161616), secondaryContainer = Color(0xFF1F3D2B))
+            else lightColorScheme(primary = Accent, surface = Color.White, background = Color.White,
+                surfaceContainer = Color(0xFFF4F4F4), secondaryContainer = Color(0xFFD7F0E1))
             MaterialTheme(colors) { Surface(Modifier.fillMaxSize()) { App() } }
         }
     }

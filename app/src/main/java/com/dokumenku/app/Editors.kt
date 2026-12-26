@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -47,6 +48,20 @@ fun Btn(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, o
 }
 
 @Composable
+fun Pick(label: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Btn("$label ▾") { open = true }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            options.forEach { (name, v) -> DropdownMenuItem(text = { Text(name) }, onClick = { open = false; onPick(v) }) }
+        }
+    }
+}
+
+private val colors = listOf("Hitam" to "000000", "Merah" to "C00000", "Biru" to "0070C0", "Hijau" to "00B050", "Oranye" to "ED7D31", "Putih" to "FFFFFF")
+fun hex(v: String?) = v?.toLongOrNull(16)?.let { Color(0xFF000000 or it) }
+
+@Composable
 fun Tools(content: @Composable () -> Unit) {
     Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { content() }
@@ -64,17 +79,48 @@ fun ColumnScope.DocxEditor(d: Docx, list: LazyListState, tools: Boolean, history
     var replace by remember { mutableStateOf("") }
     var zoom by remember { mutableFloatStateOf(1f) }
     fun edit(action: () -> Unit) { record(null); action(); version++; changed() }
+    val ctx = LocalContext.current
+    val picture = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) try {
+            val image = decode(ctx, uri)
+            edit { d.insertImage(sel, image) }
+        } catch (e: Exception) { Toast.makeText(ctx, "Gagal: ${e.message}", Toast.LENGTH_LONG).show() }
+    }
 
     if (tools) Tools {
         history()
         version.let { _ ->
-            listOf("B" to "b", "I" to "i", "U" to "u", "S" to "strike", "Warna" to "color", "Stabilo" to "highlight").forEach { (label, tag) ->
+            listOf("B" to "b", "I" to "i", "U" to "u", "S" to "strike").forEach { (label, tag) ->
                 Btn(label, on = d.paragraphs.isNotEmpty() && d.has(sel, tag)) { edit { d.toggle(sel, tag) } }
             }
             listOf("Kiri" to "left", "Tengah" to "center", "Kanan" to "right", "Rata" to "both").forEach { (label, a) ->
                 Btn(label, on = d.paragraphs.isNotEmpty() && d.alignment(sel) == a) { edit { d.align(sel, a) } }
             }
         }
+        if (d.paragraphs.isNotEmpty()) {
+            Pick("Ukuran", listOf("9", "10", "11", "12", "14", "16", "18", "24", "32", "48").map { it to it }) { v ->
+                edit { d.runProp(sel, "sz", mapOf("val" to "${v.toInt() * 2}")) }
+            }
+            Pick("Font", listOf("Calibri", "Arial", "Times New Roman", "Courier New").map { it to it }) { v ->
+                edit { d.runProp(sel, "rFonts", mapOf("ascii" to v, "hAnsi" to v, "cs" to v)) }
+            }
+            Pick("Warna", colors) { v -> edit { d.runProp(sel, "color", mapOf("val" to v)) } }
+            Pick("Stabilo", listOf("Kuning" to "yellow", "Hijau" to "green", "Biru muda" to "cyan", "Tanpa" to "")) { v ->
+                edit { d.runProp(sel, "highlight", if (v.isEmpty()) null else mapOf("val" to v)) }
+            }
+            Pick("Gaya", listOf("Judul 1" to "32", "Judul 2" to "26", "Normal" to "")) { v ->
+                edit {
+                    d.runProp(sel, "b", if (v.isEmpty()) null else emptyMap())
+                    d.runProp(sel, "sz", if (v.isEmpty()) null else mapOf("val" to v))
+                }
+            }
+            Btn("• Poin", on = d.listId(sel) == "901") { edit { d.toggleList(sel, true) } }
+            Btn("1. Nomor", on = d.listId(sel) == "902") { edit { d.toggleList(sel, false) } }
+            Btn("⇤") { edit { d.indent(sel, -1) } }
+            Btn("⇥") { edit { d.indent(sel, 1) } }
+        }
+        Btn("▦ Tabel", enabled = d.paragraphs.isNotEmpty()) { edit { d.insertTable(sel) } }
+        Btn("🖼 Gambar", enabled = d.paragraphs.isNotEmpty()) { picture.launch(arrayOf("image/*")) }
         Btn("🔍", on = finding) { finding = !finding }
     }
     if (finding) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -91,8 +137,9 @@ fun ColumnScope.DocxEditor(d: Docx, list: LazyListState, tools: Boolean, history
             val requester = remember { FocusRequester() }
             val style = remember(version) {
                 TextStyle(
-                    color = if (d.has(i, "color")) Color(0xFFC00000) else Color.Black,
-                    background = if (d.has(i, "highlight")) Color.Yellow else Color.Unspecified,
+                    color = hex(d.runValue(i, "color")) ?: Color.Black,
+                    fontFamily = d.runValue(i, "rFonts", "ascii").let { if (it == "Times New Roman") FontFamily.Serif else if (it == "Courier New") FontFamily.Monospace else FontFamily.SansSerif },
+                    background = when (d.runValue(i, "highlight")) { "yellow" -> Color.Yellow; "green" -> Color.Green; "cyan" -> Color.Cyan; else -> Color.Unspecified },
                     fontWeight = if (d.has(i, "b")) FontWeight.Bold else FontWeight.Normal,
                     fontStyle = if (d.has(i, "i")) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = TextDecoration.combine(listOfNotNull(
@@ -100,6 +147,8 @@ fun ColumnScope.DocxEditor(d: Docx, list: LazyListState, tools: Boolean, history
                         if (d.has(i, "strike")) TextDecoration.LineThrough else null)),
                     textAlign = when (d.alignment(i)) { "center" -> TextAlign.Center; "right", "end" -> TextAlign.End; "both" -> TextAlign.Justify; else -> TextAlign.Start })
             }
+            if (d.paragraphs[i].getElementsByTagNameNS(W, "drawing").length > 0)
+                Text("🖼 Gambar", Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 24.dp), color = Color.Gray)
             BasicTextField(text, { new ->
                 if (new != text) {
                     record("p$i")
@@ -113,7 +162,13 @@ fun ColumnScope.DocxEditor(d: Docx, list: LazyListState, tools: Boolean, history
                 text = new.substringBefore('\n')
             }, Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 24.dp, vertical = 4.dp)
                 .focusRequester(requester).onFocusChanged { if (it.isFocused) sel = i },
-                textStyle = style.copy(fontSize = (15 * zoom).sp))
+                textStyle = style.copy(fontSize = ((d.runValue(i, "sz")?.toFloatOrNull()?.div(2) ?: 11f) * 1.35f * zoom).sp),
+                decorationBox = { field ->
+                    Row {
+                        d.listId(i)?.let { Text(if (it == "902") "№  " else "•  ", color = Color.Black) }
+                        field()
+                    }
+                })
             LaunchedEffect(focus, version) { if (focus == i) { requester.requestFocus(); focus = -1 } }
         }
         item { Spacer(Modifier.fillMaxWidth().height(200.dp).background(Color.White)) }
@@ -134,6 +189,7 @@ fun ColumnScope.XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, tools: B
     var selected by remember(sheet) { mutableStateOf("A1") }
     var zoom by remember { mutableFloatStateOf(1f) }
     val cells = remember(sheet, version) { x.cells(sheet) }
+    val looks = remember(sheet, version) { x.looks(sheet) }
     var value by remember(selected, version) { mutableStateOf(cells[selected] ?: "") }
     val rows = (cells.keys.maxOfOrNull { rowIndex(it) } ?: 0) + 30
     val cols = maxOf((cells.keys.maxOfOrNull { colIndex(it) } ?: 0) + 2, 8)
@@ -142,8 +198,27 @@ fun ColumnScope.XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, tools: B
     fun put(v: String) {
         if (v != (cells[selected] ?: "")) { record(null); x.set(sheet, selected, v); version++; changed() }
     }
+    var frozen by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    fun modify(action: () -> Unit) {
+        record(null)
+        try { action(); version++; changed() }
+        catch (e: Exception) { Toast.makeText(ctx, e.message, Toast.LENGTH_LONG).show() }
+    }
     if (tools) Tools {
         history()
+        Btn("B") { modify { x.style(sheet, selected, "b") } }
+        Btn("I") { modify { x.style(sheet, selected, "i") } }
+        Pick("Warna", colors) { v -> modify { x.style(sheet, selected, "color", v) } }
+        Pick("Isi", listOf("Kuning" to "FFF2CC", "Hijau" to "C6EFCE", "Biru" to "DDEBF7", "Merah" to "FFC7CE", "Putih" to "FFFFFF")) { v -> modify { x.style(sheet, selected, "fill", v) } }
+        Pick("Rata", listOf("Kiri" to "left", "Tengah" to "center", "Kanan" to "right")) { v -> modify { x.style(sheet, selected, "align", v) } }
+        Pick("Format", listOf("Umum" to "0", "Rupiah" to "170", "Ribuan" to "4", "Persen" to "10")) { v -> modify { x.style(sheet, selected, "format", v) } }
+        Pick("fx Rumus", listOf("SUM", "AVERAGE", "MIN", "MAX", "COUNT", "IF", "ROUND").map { it to it }) { v -> value = "=$v(" }
+        Btn("+ Baris") { modify { x.shiftRows(sheet, rowIndex(selected), 1) } }
+        Btn("− Baris") { modify { x.shiftRows(sheet, rowIndex(selected), -1) } }
+        Btn("Urut A→Z") { modify { x.sortRows(sheet, colIndex(selected), true) } }
+        Btn("Urut Z→A") { modify { x.sortRows(sheet, colIndex(selected), false) } }
+        Btn("Bekukan judul", on = frozen) { frozen = !frozen }
         Btn("Σ Jumlah") {
             val col = selected.takeWhile { it.isLetter() }
             var top = rowIndex(selected) - 1
@@ -166,16 +241,20 @@ fun ColumnScope.XlsxEditor(x: Xlsx, sheet: Int, onSheet: (Int) -> Unit, tools: B
             val header = r == 0 || c == 0
             val active = if (r == 0) colName(c) == selected.takeWhile { it.isLetter() }
                 else if (c == 0) r == rowIndex(selected) else ref == selected
-            Text(if (r == 0) colName(c) else if (c == 0) "$r" else evaluate(cells[ref] ?: "", cells),
+            val look = looks[ref] ?: Look()
+            Text(if (r == 0) colName(c) else if (c == 0) "$r" else display(evaluate(cells[ref] ?: "", cells), look.format),
                 Modifier.width(((if (c == 0) 40 else 88) * zoom).dp).height((32 * zoom).dp)
-                    .background(if (!header) Color.White else if (active) Color(0xFFBDBDBD) else Color(0xFFF1F1F1))
+                    .background(if (!header) hex(look.fill) ?: Color.White else if (active) Color(0xFFBDBDBD) else Color(0xFFF1F1F1))
                     .border(if (active && !header) 2.dp else 0.5.dp, if (active && !header) green else Color(0xFFD0D0D0))
                     .clickable(enabled = !header) { selected = ref }.padding(4.dp),
-                color = Color.Black, fontSize = (13 * zoom).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = hex(look.color) ?: Color.Black, fontSize = (13 * zoom).sp,
+                fontWeight = if (look.bold) FontWeight.Bold else null, fontStyle = if (look.italic) FontStyle.Italic else null,
+                textAlign = when (look.align) { "center" -> TextAlign.Center; "right" -> TextAlign.End; else -> TextAlign.Start }, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     line(0)
-    LazyColumn(Modifier.weight(1f)) { items(rows) { line(it + 1) } }
+    if (frozen) line(1)
+    LazyColumn(Modifier.weight(1f)) { items(if (frozen) rows - 1 else rows) { line(it + if (frozen) 2 else 1) } }
     Tools {
         x.sheets.indices.forEach { Btn("Sheet${it + 1}", on = sheet == it) { onSheet(it) } }
         Btn("−") { zoom = (zoom - 0.25f).coerceAtLeast(0.75f) }
@@ -195,6 +274,8 @@ fun ColumnScope.PdfOrganizer(bytes: ByteArray, tools: Boolean, history: @Composa
     var signing by remember { mutableStateOf(false) }
     var marking by remember { mutableStateOf(false) }
     var mark by remember { mutableStateOf("RAHASIA") }
+    var locking by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
     val pdf = remember {
         runCatching {
             val f = File.createTempFile("thumb", ".pdf", ctx.cacheDir).apply { writeBytes(bytes) }
@@ -239,8 +320,23 @@ fun ColumnScope.PdfOrganizer(bytes: ByteArray, tools: Boolean, history: @Composa
             marking = false
             safe { update(change(bytes) { watermark(it, selected, mark) }) }
         }) { Text("Terapkan") } })
+    val locked = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null && password.isNotEmpty()) safe {
+            val data = lockPdf(bytes, password)
+            ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(data) }
+            password = ""
+        }
+    }
+    if (locking) AlertDialog(onDismissRequest = { locking = false }, title = { Text("Kata sandi PDF") },
+        text = { OutlinedTextField(password, { password = it }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()) },
+        confirmButton = { TextButton(enabled = password.length in 4..32, onClick = {
+            locking = false
+            locked.launch("terkunci.pdf")
+        }) { Text("Simpan salinan") } })
     if (tools) Tools {
         history()
+        Btn("🔒 Kunci") { locking = true }
         Btn("✍ Tanda tangan", enabled = selected.isNotEmpty()) { signing = true }
         Btn("Watermark", enabled = selected.isNotEmpty()) { marking = true }
         Btn(if (reading) "Halaman" else "Baca") { reading = !reading }
